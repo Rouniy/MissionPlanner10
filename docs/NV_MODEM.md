@@ -109,7 +109,8 @@ groups and the PARAM save buttons give way to **Modem settings**; maintenance co
 stay. NV4 modems and NV5 firmware without the bit keep the PARAM page described above, unchanged.
 The firmware's ranging, LPS, calibration and capture messages (53020, 53025–53028, 53030–53033)
 are registered with the shared parser; the Distance group below shows the ranging telemetry
-(`NV5_DISTANCE`, 53020) and the LPS reports (`NV5_LPS_STATUS` and `NV5_LPS_BEACON`, 53030–53031).
+(`NV5_DISTANCE`, 53020) and the LPS reports (`NV5_LPS_STATUS` and `NV5_LPS_BEACON`, 53030–53031),
+and the calibration window uses the calibration bank messages (`NV5_CAL_*`, 53025–53028).
 
 Capability is known only from the passport. A modem first heard through other telemetry has its
 PARAM read deferred while the page requests the passport: the read is skipped if the passport
@@ -292,6 +293,59 @@ why it cannot open now, as for the pair window. The two windows are never open t
   while a modem is being saved, and for a check stopped before its commit to be cancelled on its
   modem.
 
+## Ranging calibration
+
+Calibration is optional. Pair distance and LPS work with raw ranges; a checked correction that the
+modem finds matching corrects the ranges it applies to, and nothing else changes. Calibration does
+not switch either feature on or off, and its admission status and calibrated rows are diagnostics,
+never conditions for showing a distance or a position.
+
+**Calibration…**, on its own line of the Distance group, opens the calibration window of the
+selected modem. It needs firmware that advertises calibration transactions, a direct USB or
+Ethernet route (a HUB relay does not forward the calibration messages) and a modem whose settings
+are read and have no unsaved edits; the line beside it says what the window does or why it cannot
+open now. While the window is open, the page's own controls, the pair window and the LPS field
+window wait.
+
+- **Bank.** The window reads the whole bank when it opens: the 519 values of one snapshot, rebuilt
+  into the modem's 2048-byte record and checked against the modem's digest. It shows the modem's
+  own description of the record (corrections, revision, generation, whether the modem runs it,
+  envelope, payload and digest) and one row per correction: this modem's radio and whether it
+  measures or answers, the other end, the reference plane, the evidence and whether it passed an
+  independent check, the offset, and the burst and persistent uncertainties apart. The selected
+  row's conditions (distances, RSSI, burst span), radio profile, persistent-uncertainty policy,
+  antenna assemblies and calibration ID stand below the table. Only a checked radiated
+  whole-assembly correction can serve LPS; an RF-connector correction serves distance readouts
+  only. A bank the modem refuses, a damaged one and one of a version this application does not
+  read are each named as such.
+- **Records.** A record is decoded and sealed by the modem's own rules: a fixed envelope with its
+  own SHA-256, then a canonical payload of up to two local radios, two radio profiles and eight
+  directed-pair corrections, so every other spelling of a record is refused. The modem admits a
+  bank only when all its radios are its own (the 12-byte MCU UID that begins its uid2) and every
+  correction is checked and measured. A bank made for the earlier ranging semantics is named as
+  such; current firmware needs a new calibration for it.
+- **Read again, Export…, Import…, Clear….** Reading never touches the radios. Export saves the bank
+  exactly as read, with the modem's digest, as an `nv5-calibration-bank` JSON document that holds
+  the device record only, no measurements. Import takes such a document or a bare 2048-byte
+  record, refuses a document whose record does not match its digest, and runs the modem's
+  admission check before asking; Clear saves the empty bank. Both seal the bank under the next
+  generation and revision of the bank the modem holds, and ask first.
+- **Saving.** A save stages `LENGTH` and all 512 words, commits only when the digest the modem
+  validated is the one sent, and is based on the bank last read, so a bank changed since is not
+  overwritten. The modem then stops its radios, writes the bank and restarts; a red line says so
+  while its radios are down. The window follows the restart by uptime, route or the boot nonce the
+  modem reports, recovers the commit's receipt without committing again, and reads the bank back.
+  The outcome is *Saved* (this save's durable receipt and an exact read back), *Held* (an exact
+  read back without the receipt), *Not saved* (refused before writing, or restarted with the old
+  bank) or *Unknown*, never shown as *Not saved*. An LPS rover saves only while its flight
+  controller is connected, identified and disarmed, and its refusal says so.
+- **Closing.** Closing during a read ends the modem's read session at once. Closing before a save's
+  commit aborts it on the modem and closes once the modem has answered; after the commit, the
+  window closes by itself only once the bank reads back as saved, and otherwise stays open with the
+  outcome.
+
+Measuring a new correction (capture, fit and independent check) is not part of the window yet.
+
 ## Acceptance boundary
 
 The shared Mission Planner parser, custom CRC/layouts, multi-link and HUB target isolation, strict
@@ -301,7 +355,9 @@ RTSP dirty-state handling, current preset staging, parameter-file roundtrip and 
 handling are covered by automated tests. Distance pair setup with ranging on, real distance
 readings and their burst timing need two modems with LR2021 radios and an operator run; LPS
 positions, ranges and their freshness on real radios need beacon and rover modems with LR2021
-radios, and the barometer tie a flight controller. NV4 coverage
+radios, and the barometer tie a flight controller. Calibration bank records, reads, imports,
+clears and save outcomes are covered by automated tests, including the firmware's own bank tool
+and calibration fixture; saving a bank to a physical modem needs an operator run. NV4 coverage
 additionally pins the complete sketch catalog, parameter-specific descriptions and both
 apply-trigger spellings. A representative physical NV4 and NV5 modem on UDP/TCP/UART still require
 an operator acceptance run, including reboot/reappearance and real RF/RTSP behavior.
