@@ -33,6 +33,7 @@ public partial class NvModemView : UserControl {
     };
     this.FindControl<Button>("ConfigureDistancePairButton")!.Click += ConfigureDistancePair;
     this.FindControl<Button>("ConfigureLpsFieldButton")!.Click += ConfigureLpsField;
+    this.FindControl<Button>("ConfigureCalibrationButton")!.Click += ConfigureCalibration;
     this.FindControl<Button>("LoadNativeSnapshotButton")!.Click += LoadNativeSnapshot;
     this.FindControl<Button>("ExportNativeSnapshotButton")!.Click += ExportNativeSnapshot;
     this.FindControl<DataGrid>("NativeSettingsGrid")!.BeginningEdit += (_, args) => {
@@ -53,6 +54,18 @@ public partial class NvModemView : UserControl {
       await new NvModemLpsFieldWindow { DataContext = field }.ShowDialog(owner);
     } finally {
       page.CloseLpsField();
+    }
+  }
+
+  private async void ConfigureCalibration(object? sender, RoutedEventArgs e) {
+    if (TopLevel.GetTopLevel(this) is not Window owner || ViewModel is not { } page
+        || page.OpenCalibration() is not { } calibration) {
+      return;
+    }
+    try {
+      await new NvModemCalibrationWindow { DataContext = calibration }.ShowDialog(owner);
+    } finally {
+      page.CloseCalibration();
     }
   }
 

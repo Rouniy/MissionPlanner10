@@ -263,6 +263,7 @@ public partial class NvModemViewModel : ViewModelBase, IDisposable {
   // page's editor leaves them to it until the window closes.
   private NvModemDistancePairViewModel? _distancePair;
   private NvModemLpsFieldViewModel? _lpsField;
+  private NvModemCalibrationViewModel? _calibration;
 
   // Per modem UID: the passport uptime last seen and the transport epoch, which advances when the
   // uptime goes back, so a restart ends anything the editor was doing on the old boot.
@@ -413,6 +414,16 @@ public partial class NvModemViewModel : ViewModelBase, IDisposable {
       : "This modem's firmware has no LPS settings; the field can still be set on the modems that "
           + "have them.";
 
+  /// <summary>The calibration window starts from a read modem without unsaved edits, whose
+  /// firmware has a calibration bank and that is reached directly.</summary>
+  public bool CanConfigureCalibration => UsesNativeSettings && CalibrationBlocked().Length == 0;
+
+  /// <summary>What the calibration window does, or why it cannot open now.</summary>
+  public string CalibrationHint => !UsesNativeSettings ? ""
+      : CalibrationBlocked() is { Length: > 0 } blocked ? blocked
+      : "Optional: inspect, import, export or clear this modem's ranging calibration. Distance "
+          + "and LPS work without it.";
+
   partial void OnIsBusyChanged(bool value) {
     OnPropertyChanged(nameof(CanSaveNativeSettings));
     OnPropertyChanged(nameof(CanSwitchDevice));
@@ -420,6 +431,8 @@ public partial class NvModemViewModel : ViewModelBase, IDisposable {
     OnPropertyChanged(nameof(DistancePairHint));
     OnPropertyChanged(nameof(CanConfigureLpsField));
     OnPropertyChanged(nameof(LpsFieldHint));
+    OnPropertyChanged(nameof(CanConfigureCalibration));
+    OnPropertyChanged(nameof(CalibrationHint));
   }
   public bool HasSelectedDevice => SelectedDevice != null;
   public bool HasParameters => Parameters.Count != 0;
@@ -673,11 +686,69 @@ public partial class NvModemViewModel : ViewModelBase, IDisposable {
 
   internal NvModemLpsFieldViewModel? LpsField => _lpsField;
 
+  /// <summary>
+  /// Opens the calibration bank of the selected modem. Its bank is read at once; while the window
+  /// is open, the pair and LPS field windows wait, and the page saves nothing of its own.
+  /// </summary>
+  internal NvModemCalibrationViewModel? OpenCalibration() {
+    NvModemDeviceState? selected = SelectedState;
+    if (selected == null || !CanConfigureCalibration
+        || NativeSettings.Target is not { } modem) {
+      return null;
+    }
+    var calibration = new NvModemCalibrationViewModel(modem,
+        $"Modem 1 · {modem.System}:{modem.Component}", _nativeClock,
+        MAVLinkInterface.gcssysid, (byte)MAVLink.MAV_COMPONENT.MAV_COMP_ID_MISSIONPLANNER) {
+      LpsRover = NativeSettings.ReadValues.TryGetValue("LPS_ROLE",
+          out Nv5ConfigurationClient.Value? role)
+          && (role.Flags & Nv5ConfigValueFlags.Supported) != 0 && role.Bytes.Length == 4
+          && BitConverter.ToUInt32(role.Bytes) == Nv5LpsRoles.Rover,
+    };
+    calibration.SendFrame += SendNativeFrame;
+    _calibration = calibration;
+    calibration.Observe(NativeTargetOf(selected), selected.ModemInfo.TimeBootMs);
+    calibration.ReadBank();
+    RefreshControls();
+    return calibration;
+  }
+
+  /// <summary>The calibration window closed: the page's editor follows the selected modem
+  /// again.</summary>
+  internal void CloseCalibration() {
+    if (_calibration == null) {
+      return;
+    }
+    _calibration = null;
+    if (SelectedState is { } device && SupportsNativeSettings(device)) {
+      ObserveNativeTarget(device);
+    }
+    RefreshControls();
+  }
+
+  internal NvModemCalibrationViewModel? Calibration => _calibration;
+
   /// <summary>A window that saves modems of its own is open; the page waits for it.</summary>
-  private bool FieldWindowOpen => _distancePair != null || _lpsField != null;
+  private bool FieldWindowOpen => _distancePair != null || _lpsField != null
+      || _calibration != null;
+
+  /// <summary>Why the calibration window cannot open now: the firmware has no calibration bank,
+  /// the route is a relay, or what keeps the pair and LPS windows from opening.</summary>
+  private string CalibrationBlocked() {
+    if (_calibration != null) {
+      return "The calibration window is open.";
+    }
+    if (SelectedState is not { } device
+        || (device.ModemInfo.Capabilities & NvModemCapabilities.CalibrationTransactions) == 0) {
+      return "This modem's firmware has no calibration bank. Distance and LPS work without one.";
+    }
+    string route = NativeSettings.Target is { } target
+        ? Nv5ConfigurationClient.CalibrationRouteProblem(target) : "";
+    return route.Length != 0 ? route : DistancePairBlocked();
+  }
 
   private string DistancePairBlocked() =>
-      _lpsField != null ? "The LPS field window is open."
+      _calibration != null ? "The calibration window is open."
+      : _lpsField != null ? "The LPS field window is open."
       : _distancePair != null ? "The pair window is open."
       : IsBusy ? "Wait for the pending modem command to finish."
       : NativeSettings.Busy ? "Available once this modem has been read."
@@ -1200,6 +1271,12 @@ public partial class NvModemViewModel : ViewModelBase, IDisposable {
     if (_disposed) {
       return;
     }
+    if (packet.msgid is NvModemMessageIds.Nv5CalResult or NvModemMessageIds.Nv5CalValue) {
+      // The calibration resource answers only the window that asked; its session takes only
+      // replies from its modem on its route and transport epoch.
+      _calibration?.Receive(packet, source);
+      return;
+    }
     if (packet.msgid is NvModemMessageIds.Nv5ConfigResult or NvModemMessageIds.Nv5ConfigValue) {
       // An editor accepts only replies from its target on its route and transport epoch.
       NativeSettings.Receive(packet, source);
@@ -1366,6 +1443,11 @@ public partial class NvModemViewModel : ViewModelBase, IDisposable {
     }
     if (supportedModemInfo && _distancePair != null) {
       ObservePairTarget(device);
+    }
+    if (supportedModemInfo && _calibration != null && SupportsNativeSettings(device)
+        && HasStableModemIdentity(device.ModemInfo)) {
+      // The calibration window follows its modem's route and restarts; it ignores other modems.
+      _calibration.Observe(NativeTargetOf(device), device.ModemInfo.TimeBootMs);
     }
     if (supportedModemInfo && _lpsField != null && SupportsNativeSettings(device)
         && HasStableModemIdentity(device.ModemInfo) && IsOnline(device)) {
@@ -2418,6 +2500,7 @@ public partial class NvModemViewModel : ViewModelBase, IDisposable {
     NativeSettings.Service();
     _distancePair?.Service();
     _lpsField?.Service();
+    _calibration?.Service();
     foreach (NvModemDeviceState device in _devices.Values) {
       UpdateDeviceLabel(device);
       if (SupportsNativeSettings(device)) {
@@ -2872,6 +2955,8 @@ public partial class NvModemViewModel : ViewModelBase, IDisposable {
     OnPropertyChanged(nameof(DistancePairHint));
     OnPropertyChanged(nameof(CanConfigureLpsField));
     OnPropertyChanged(nameof(LpsFieldHint));
+    OnPropertyChanged(nameof(CanConfigureCalibration));
+    OnPropertyChanged(nameof(CalibrationHint));
     OnPropertyChanged(nameof(HasSelectedDevice));
     OnPropertyChanged(nameof(HasParameters));
     OnPropertyChanged(nameof(HasPendingChanges));
@@ -2922,6 +3007,7 @@ public partial class NvModemViewModel : ViewModelBase, IDisposable {
     NativeSettings.StopReading();
     _distancePair?.TryClose();
     _lpsField?.TryClose();
+    _calibration?.TryClose();
     _disposed = true;
     _serviceTimer?.Stop();
     _transport.PacketReceived -= OnPacketReceived;

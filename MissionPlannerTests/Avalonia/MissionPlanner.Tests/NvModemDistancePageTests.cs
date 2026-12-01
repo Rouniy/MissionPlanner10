@@ -358,7 +358,7 @@ public partial class NvModemTests {
     }
   }
 
-  private static void CollectButtonsPastTheEdge(Visual root, TopLevel top, List<string> problems) {
+  internal static void CollectButtonsPastTheEdge(Visual root, TopLevel top, List<string> problems) {
     foreach (Button button in root.GetVisualDescendants().OfType<Button>()
         .Where(button => button.IsEffectivelyVisible)) {
       Point topLeft = button.TranslatePoint(new Point(0, 0), top) ?? default;
@@ -395,6 +395,9 @@ public partial class NvModemTests {
     internal Nv5FakeModem B { get; }
     internal Nv5FakeModem C { get; }
 
+    /// <summary>Modem A's calibration resource, when its firmware has one.</summary>
+    internal Nv5FakeCalibrationModem? CalibrationA { get; set; }
+
     internal void Passport(Nv5FakeModem modem, NvModemInfoMessage info) =>
         ViewModel.HandlePacket(LinkOf(modem), Packet(NvModemMessageIds.NvModemInfo, info,
             modem.Peer.System, modem.Peer.Component));
@@ -419,6 +422,18 @@ public partial class NvModemTests {
       for (int step = 0; step < steps && !done(); step++) {
         if (_answered < Transport.Sent.Count) {
           FakeTransport.SentPacket sent = Transport.Sent[_answered++];
+          if (sent.Packet is Nv5CalControlMessage or Nv5CalItemMessage) {
+            if (CalibrationA != null && ReferenceEquals(sent.Link, LinkA)
+                && sent.SystemId == A.Peer.System && sent.ComponentId == A.Peer.Component) {
+              uint calibration = sent.Packet is Nv5CalControlMessage
+                  ? NvModemMessageIds.Nv5CalControl : NvModemMessageIds.Nv5CalItem;
+              foreach (MAVLink.MAVLinkMessage reply in CalibrationA.Answer(
+                  new Nv5ConfigurationFrame(calibration, sent.Packet))) {
+                ViewModel.HandlePacket(sent.Link, reply);
+              }
+            }
+            continue;
+          }
           uint? id = sent.Packet switch {
             Nv5ConfigControlMessage => NvModemMessageIds.Nv5ConfigControl,
             Nv5ConfigItemMessage => NvModemMessageIds.Nv5ConfigItem,
