@@ -1,0 +1,102 @@
+<Window
+  xmlns="https://github.com/avaloniaui"
+  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  xmlns:vm="using:MissionPlanner.ViewModels.Setup"
+  x:Class="MissionPlanner.Views.Setup.NvModemCalibrationWindow"
+  x:DataType="vm:NvModemCalibrationViewModel"
+  Title="{Binding Title}"
+  Width="1100" Height="660" MinWidth="900" MinHeight="520"
+  WindowStartupLocation="CenterOwner"
+  Background="{DynamicResource MpControlBg}"
+>
+  <Window.Styles>
+    <!-- The red the settings pages use for errors: only a problem is coloured. -->
+    <Style Selector="TextBlock.problem">
+      <Setter Property="Foreground" Value="#FF7777" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+  </Window.Styles>
+
+  <Grid RowDefinitions="Auto,Auto,*,Auto,Auto,Auto,Auto,Auto,Auto" Margin="12" RowSpacing="8">
+    <TextBlock Grid.Row="0" Classes="fieldlbl" Text="{Binding Explanation}" TextWrapping="Wrap" />
+    <TextBlock Grid.Row="1" x:Name="CalibrationBankState" Text="{Binding BankState}"
+               FontWeight="SemiBold" TextWrapping="Wrap" />
+
+    <!-- One row per correction; what it holds for and its identities are below the table. -->
+    <DataGrid Grid.Row="2" x:Name="CalibrationEntries" ItemsSource="{Binding Entries}"
+              SelectedItem="{Binding SelectedEntry, Mode=TwoWay}" SelectionMode="Single"
+              AutoGenerateColumns="False" IsReadOnly="True" GridLinesVisibility="All"
+              CanUserResizeColumns="True">
+      <DataGrid.Columns>
+        <DataGridTextColumn Header="Radio" Binding="{Binding Radio}" Width="130" />
+        <DataGridTemplateColumn Header="Other end" Width="*" MinWidth="150">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate x:DataType="vm:NvCalibrationEntryRow">
+              <TextBlock Text="{Binding OtherEnd}" ToolTip.Tip="{Binding OtherEndTip}"
+                         TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                         Margin="6,0" />
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+        <DataGridTemplateColumn Header="Reference plane" Width="125">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate x:DataType="vm:NvCalibrationEntryRow">
+              <TextBlock Text="{Binding Plane}" ToolTip.Tip="{Binding UseTip}"
+                         VerticalAlignment="Center" Margin="6,0" />
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+        <DataGridTemplateColumn Header="Evidence" Width="140">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate x:DataType="vm:NvCalibrationEntryRow">
+              <TextBlock Text="{Binding Evidence}" ToolTip.Tip="{Binding UseTip}"
+                         VerticalAlignment="Center" Margin="6,0" />
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+        <DataGridTextColumn Header="Offset (m)" Binding="{Binding Offset}" Width="85" />
+        <DataGridTextColumn Header="Burst σ" Binding="{Binding BurstSigma}" Width="135" />
+        <DataGridTextColumn Header="Persistent σ" Binding="{Binding PersistentSigma}"
+                            Width="135" />
+      </DataGrid.Columns>
+    </DataGrid>
+
+    <SelectableTextBlock Grid.Row="3" x:Name="CalibrationEntryDetails"
+                         Text="{Binding EntryDetails}" TextWrapping="Wrap" />
+    <SelectableTextBlock Grid.Row="4" x:Name="CalibrationBankDetails" Text="{Binding BankDetails}"
+                         TextWrapping="Wrap" Classes.problem="{Binding BankDetailsProblem}" />
+
+    <!-- Saving restarts the modem, so no button is the default one. -->
+    <WrapPanel Grid.Row="5">
+      <Button x:Name="CalibrationRead" Content="Read again" IsEnabled="{Binding CanRead}"
+              Margin="0,0,8,4"
+              ToolTip.Tip="Read the whole bank from the modem. Reading does not touch its radios." />
+      <Button x:Name="CalibrationExport" Content="Export…" IsEnabled="{Binding CanExport}"
+              Margin="0,0,8,4"
+              ToolTip.Tip="Save the bank exactly as read, with the modem's digest, to a file. The file holds the device record only, no measurements." />
+      <Button x:Name="CalibrationImport" Content="Import…" IsEnabled="{Binding CanImport}"
+              Margin="0,0,8,4"
+              ToolTip.Tip="Replace the whole bank with one from a file. The modem checks it before saving." />
+      <Button x:Name="CalibrationClear" Content="Clear…" IsEnabled="{Binding CanClear}"
+              Margin="0,0,8,4"
+              ToolTip.Tip="Remove every correction. Distance and LPS go on with raw ranges." />
+    </WrapPanel>
+    <!-- A greyed action says why next to it. -->
+    <TextBlock Grid.Row="6" x:Name="CalibrationActionHint" Classes="fieldlbl" Text="{Binding Hint}"
+               IsVisible="{Binding HasHint}" TextWrapping="Wrap" />
+    <!-- The radios stay stopped while the modem saves and restarts. -->
+    <TextBlock Grid.Row="7" x:Name="CalibrationRadiosPaused" Classes="problem"
+               Text="{Binding RadiosPaused}" IsVisible="{Binding HasRadiosPaused}"
+               TextWrapping="Wrap" />
+
+    <!-- One fixed place for progress and outcomes, beside Close. -->
+    <Grid Grid.Row="8" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+      <TextBlock Grid.Column="0" x:Name="CalibrationStatus" Text="{Binding Status}"
+                 Classes.problem="{Binding StatusProblem}" TextWrapping="Wrap"
+                 VerticalAlignment="Center" />
+      <Button Grid.Column="1" x:Name="CalibrationClose" Content="Close"
+              IsEnabled="{Binding CanClose}" ToolTip.Tip="{Binding CloseTip}"
+              ToolTip.ShowOnDisabled="True" VerticalAlignment="Center" />
+    </Grid>
+  </Grid>
+</Window>
