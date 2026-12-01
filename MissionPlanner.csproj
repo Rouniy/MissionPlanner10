@@ -95,6 +95,7 @@
     <Compile Include="Services/LocalKmlServer.cs" />
     <Compile Include="Services/MavlinkSerialControlPort.cs" />
     <Compile Include="Services/Nv5CalibrationBank.cs" />
+    <Compile Include="Services/Nv5CalibrationBankSession.cs" />
     <Compile Include="Services/Nv5ConfigurationClient.cs" />
     <Compile Include="Services/Nv5LpsTelemetry.cs" />
     <Compile Include="Services/OsdTuningSlotService.cs" />
